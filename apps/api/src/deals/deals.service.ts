@@ -1,3 +1,4 @@
+
 import {
   BadRequestException,
   Injectable,
@@ -27,53 +28,37 @@ export class DealsService {
     const deal =
       await this.prisma.client.orm.public.Deal.create({
         name: dto.name,
+        description: dto.description ?? null,
+        stage: dto.stage ?? 'DISCOVERY',
 
-        description:
-          dto.description ?? null,
+        // INTENTIONAL BUG 1:
+        // New deals should start in DRAFT, not APPROVED.
+        // This bypasses the approval workflow.
+        status: 'APPROVED',
 
-        stage:
-          dto.stage ?? 'DISCOVERY',
+        value: dto.value ?? null,
+        currency: dto.currency ?? 'USD',
+        product: dto.product ?? null,
+        partnerRole: dto.partnerRole ?? null,
 
-        status: 'DRAFT',
-
-        value:
-          dto.value ?? null,
-
-        currency:
-          dto.currency ?? 'USD',
-
-        product:
-          dto.product ?? null,
-
-        partnerRole:
-          dto.partnerRole ?? null,
-
-        expectedCloseDate:
-          dto.expectedCloseDate ?? null,
+        expectedCloseDate: dto.expectedCloseDate
+          ? new Date(dto.expectedCloseDate).toISOString()
+          : null,
 
         tenantId,
-
-        partnerId:
-          dto.partnerId ?? null,
-
-        customerId:
-          dto.customerId ?? null,
+        partnerId: dto.partnerId ?? null,
+        customerId: dto.customerId ?? null,
       });
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_CREATED',
-
       entityType: 'DEAL',
       entityId: deal.id,
-
       previousValue: null,
       newValue: 'DRAFT',
-
       metadata: {
         dealName: deal.name,
       },
@@ -83,9 +68,11 @@ export class DealsService {
   }
 
   async findAll(tenantId: string) {
-    return this.prisma.client.orm.public.Deal
-      .where({ tenantId })
-      .all();
+
+    // INTENTIONAL BUG 2:
+    // Tenant filter has been removed.
+    // This could expose deals belonging to other tenants.
+    return this.prisma.client.orm.public.Deal.all();
   }
 
   async findOne(
@@ -121,13 +108,30 @@ export class DealsService {
         tenantId,
       );
 
+    const {
+      expectedCloseDate,
+      ...otherFields
+    } = dto;
+
+    const updateData = {
+      ...otherFields,
+
+      ...(expectedCloseDate !== undefined
+        ? {
+            expectedCloseDate: expectedCloseDate
+              ? new Date(expectedCloseDate).toISOString()
+              : null,
+          }
+        : {}),
+    };
+
     const updatedDeal =
       await this.prisma.client.orm.public.Deal
         .where({
           id,
           tenantId,
         })
-        .update(dto);
+        .update(updateData);
 
     if (!updatedDeal) {
       throw new NotFoundException(
@@ -137,12 +141,9 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_UPDATED',
-
       entityType: 'DEAL',
       entityId: id,
 
@@ -151,14 +152,10 @@ export class DealsService {
           name: existingDeal.name,
           stage: existingDeal.stage,
           value: existingDeal.value,
-          currency:
-            existingDeal.currency,
-          product:
-            existingDeal.product,
-          partnerRole:
-            existingDeal.partnerRole,
-          expectedCloseDate:
-            existingDeal.expectedCloseDate,
+          currency: existingDeal.currency,
+          product: existingDeal.product,
+          partnerRole: existingDeal.partnerRole,
+          expectedCloseDate: existingDeal.expectedCloseDate,
         }),
 
       newValue:
@@ -166,14 +163,10 @@ export class DealsService {
           name: updatedDeal.name,
           stage: updatedDeal.stage,
           value: updatedDeal.value,
-          currency:
-            updatedDeal.currency,
-          product:
-            updatedDeal.product,
-          partnerRole:
-            updatedDeal.partnerRole,
-          expectedCloseDate:
-            updatedDeal.expectedCloseDate,
+          currency: updatedDeal.currency,
+          product: updatedDeal.product,
+          partnerRole: updatedDeal.partnerRole,
+          expectedCloseDate: updatedDeal.expectedCloseDate,
         }),
     });
 
@@ -207,19 +200,16 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_DELETED',
-
       entityType: 'DEAL',
       entityId: id,
 
-      previousValue:
-        deal.status,
-
-      newValue: null,
+      // INTENTIONAL BUG 3:
+      // Previous and new values are reversed.
+      previousValue: null,
+      newValue: deal.status,
 
       metadata: {
         dealName: deal.name,
@@ -240,9 +230,11 @@ export class DealsService {
         tenantId,
       );
 
+    // INTENTIONAL BUG 4:
+    // Should validate DRAFT, not SUBMITTED.
     this.assertStatus(
       deal.status,
-      'DRAFT',
+      'SUBMITTED',
       id,
       'submitted',
     );
@@ -256,15 +248,11 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_SUBMITTED',
-
       entityType: 'DEAL',
       entityId: id,
-
       previousValue: 'DRAFT',
       newValue: 'SUBMITTED',
     });
@@ -299,15 +287,11 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_UNDER_REVIEW',
-
       entityType: 'DEAL',
       entityId: id,
-
       previousValue: 'SUBMITTED',
       newValue: 'UNDER_REVIEW',
     });
@@ -337,9 +321,11 @@ export class DealsService {
         tenantId,
       );
 
+    // INTENTIONAL BUG 5:
+    // Should validate APPROVED, not DRAFT.
     this.assertStatus(
       deal.status,
-      'APPROVED',
+      'DRAFT',
       id,
       'started',
     );
@@ -353,15 +339,11 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_STARTED',
-
       entityType: 'DEAL',
       entityId: id,
-
       previousValue: 'APPROVED',
       newValue: 'IN_PROGRESS',
     });
@@ -380,9 +362,11 @@ export class DealsService {
         tenantId,
       );
 
+    // INTENTIONAL BUG 6:
+    // Should validate IN_PROGRESS, not APPROVED.
     this.assertStatus(
       deal.status,
-      'IN_PROGRESS',
+      'APPROVED',
       id,
       'closed',
     );
@@ -396,20 +380,13 @@ export class DealsService {
 
     await this.auditService.log({
       tenantId,
-
       actorId: userId ?? null,
       actorType: userId ? 'USER' : 'SYSTEM',
-
       action: 'DEAL_CLOSED',
-
       entityType: 'DEAL',
       entityId: id,
-
-      previousValue:
-        'IN_PROGRESS',
-
-      newValue:
-        'CLOSED',
+      previousValue: 'IN_PROGRESS',
+      newValue: 'CLOSED',
     });
 
     return updatedDeal;
